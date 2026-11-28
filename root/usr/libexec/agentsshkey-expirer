@@ -1,0 +1,41 @@
+#!/usr/bin/lua
+local fs = require "nixio.fs"
+local jsonc = require "luci.jsonc"
+local data_file = "/etc/agentsshkey/keys.json"
+local auth_file = "/etc/dropbear/authorized_keys"
+
+local raw = fs.readfile(data_file)
+if not raw then os.exit(0) end
+local keys = jsonc.parse(raw)
+if type(keys) ~= "table" then os.exit(1) end
+local now, changed = os.time(), false
+for _, key in ipairs(keys) do
+  if key.status == "active" and tonumber(key.expires) and key.expires <= now then
+    key.status = "expired"
+    changed = true
+  end
+end
+if not changed then os.exit(0) end
+
+local tmp = auth_file .. ".agentsshkey.tmp"
+local out = io.open(tmp, "w")
+if not out then os.exit(1) end
+for line in (fs.readfile(auth_file) or ""):gmatch("[^\r\n]+") do
+  if not line:find(" agentsshkey:", 1, true) then out:write(line .. "\n") end
+end
+for _, key in ipairs(keys) do
+  if key.status == "active" and tonumber(key.expires) and key.expires > now then
+    out:write(key.public_key .. " agentsshkey:" .. key.id .. "\n")
+  end
+end
+out:close()
+fs.chmod(tmp, 384)
+if not fs.rename(tmp, auth_file) then fs.unlink(tmp); os.exit(1) end
+
+local state_tmp = data_file .. ".tmp"
+local state = io.open(state_tmp, "w")
+if not state then os.exit(1) end
+state:write(jsonc.stringify(keys))
+state:close()
+fs.chmod(state_tmp, 384)
+if not fs.rename(state_tmp, data_file) then fs.unlink(state_tmp); os.exit(1) end
