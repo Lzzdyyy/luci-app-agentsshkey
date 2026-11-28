@@ -1,0 +1,24 @@
+#!/bin/sh
+case "$1" in
+  list)
+    cat <<-JSON
+	{
+	  "list": { "description": "List agent SSH keys" },
+	  "create": {
+	    "description": "Create a new agent SSH key",
+	    "arguments": { "label": "string", "lifetime": "string" }
+	  },
+	  "revoke": {
+	    "description": "Revoke an agent SSH key",
+	    "arguments": { "id": "string" }
+	  }
+	}
+	JSON
+    ;;
+  call)
+    exec /usr/libexec/agentsshkey-rpc "$2"
+    ;;
+  *)
+    echo '{}'
+    ;;
+esac

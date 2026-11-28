@@ -1,0 +1,26 @@
+#!/usr/bin/lua
+package.path = "/usr/lib/lua/?.lua;/usr/lib/lua/?/init.lua;" .. package.path
+package.cpath = "/usr/lib/lua/?.so;" .. package.cpath
+local jsonc = require "luci.jsonc"
+local core = require "agentsshkey.core"
+local method = arg[1] or ""
+local raw = io.read("*a")
+local params = jsonc.parse((raw and #raw > 0) and raw or "{}")
+if type(params) ~= "table" then params = {} end
+local fn, argument
+if method == "list" then fn = core.list
+elseif method == "create" then fn, argument = core.create, params
+elseif method == "revoke" then fn, argument = core.revoke, params
+end
+if not fn then
+  io.write(jsonc.stringify({ error = "unknown method" }))
+  os.exit(0)
+end
+local ok, result, err = pcall(fn, argument)
+if not ok then
+  io.write(jsonc.stringify({ error = tostring(result) }))
+elseif not result then
+  io.write(jsonc.stringify({ error = err or "operation failed" }))
+else
+  io.write(jsonc.stringify(result))
+end

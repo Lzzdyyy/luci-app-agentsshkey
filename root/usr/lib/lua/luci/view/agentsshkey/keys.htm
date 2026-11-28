@@ -1,0 +1,264 @@
+<%+header%>
+
+<style>
+#askey-app{max-width:1080px}
+#askey-app h2{margin:0 0 .35rem}
+.askey-lead{color:var(--secondary,#6b7280);margin:0 0 1.25rem;font-size:.9375rem;line-height:1.55}
+.askey-toolbar{display:flex;gap:.5rem;align-items:center;margin-bottom:1rem;flex-wrap:wrap}
+.askey-toolbar .spacer{flex:1 1 auto}
+.askey-count{font-size:.8125rem;color:var(--secondary,#6b7280)}
+.askey-card{background:var(--card,#fff);border:1px solid var(--border,#e5e7eb);border-radius:12px;overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.askey-card table{width:100%;border-collapse:collapse;font-size:.875rem}
+#askey-table th{text-align:left;padding:.7rem 1rem;font-size:.72rem;letter-spacing:.04em;text-transform:uppercase;color:var(--secondary,#6b7280);background:var(--bg-alt,#f9fafb);border-bottom:1px solid var(--border,#e5e7eb);font-weight:600}
+#askey-table td{padding:.8rem 1rem;border-top:1px solid var(--border,#eef0f2);vertical-align:middle}
+#askey-table tbody tr:hover{background:var(--bg-alt,#fafbfc)}
+.askey-name{font-weight:600}
+.askey-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8125rem}
+.askey-badge{display:inline-flex;align-items:center;gap:.35rem;padding:.18rem .55rem;border-radius:999px;font-size:.75rem;font-weight:600}
+.askey-badge:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.askey-badge.active{background:#e8f5ec;color:#177245}
+.askey-badge.expired{background:#fff4e5;color:#92590a}
+.askey-badge.revoked{background:#f1f2f4;color:#6b7280}
+.askey-empty{padding:3rem 1rem;text-align:center;color:var(--secondary,#6b7280);font-size:.9rem}
+.askey-note{margin-top:1rem;font-size:.8125rem;color:var(--secondary,#6b7280);line-height:1.6}
+.askey-backdrop{position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;padding:1rem;z-index:900}
+.askey-modal{background:var(--card,#fff);border-radius:12px;max-width:660px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 20px 48px rgba(16,24,40,.25)}
+.askey-modal h3{margin:0;padding:1rem 1.25rem;border-bottom:1px solid var(--border,#e5e7eb);font-size:1rem}
+.askey-modal .body{padding:1.25rem}
+.askey-modal .foot{padding:.85rem 1.25rem;border-top:1px solid var(--border,#e5e7eb);display:flex;justify-content:flex-end;gap:.5rem;background:var(--bg-alt,#fafbfc)}
+.askey-field{margin-bottom:1rem}
+.askey-field label{display:block;font-size:.8125rem;font-weight:600;margin-bottom:.35rem}
+.askey-field input,.askey-field select{width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid var(--border,#d0d5dd);border-radius:8px;background:var(--card,#fff);color:inherit;font-size:.875rem}
+.askey-alert{background:#fff8ec;border:1px solid #ffe2b8;color:#8a5300;padding:.75rem 1rem;border-radius:8px;font-size:.8125rem;line-height:1.5;margin-bottom:1rem}
+.askey-keybox{width:100%;box-sizing:border-box;height:220px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;padding:.75rem;border:1px solid var(--border,#d0d5dd);border-radius:8px;background:var(--bg-alt,#fafbfc);color:inherit;resize:vertical}
+.askey-msg{font-size:.8125rem;color:#b42318;margin-top:.5rem;min-height:1em}
+</style>
+
+<div id="askey-app">
+  <h2 name="content">Agent SSH Keys</h2>
+  <p class="askey-lead">为 AI agent 或自动化脚本签发的临时 SSH 密钥。私钥只在创建时显示一次，之后服务器只保留公钥与元数据；密钥到期或被作废后，新连接立即被拒绝。</p>
+
+  <div class="askey-toolbar">
+    <button id="askey-create" class="cbi-button cbi-button-action">创建密钥</button>
+    <button id="askey-refresh" class="cbi-button">刷新</button>
+    <span class="spacer"></span>
+    <span id="askey-count" class="askey-count"></span>
+  </div>
+
+  <div class="askey-card">
+    <table id="askey-table">
+      <thead><tr><th>名称</th><th>指纹</th><th>创建时间</th><th>到期时间</th><th>状态</th><th></th></tr></thead>
+      <tbody id="askey-rows"></tbody>
+    </table>
+    <div id="askey-empty" class="askey-empty" hidden>还没有签发过密钥。点击「创建密钥」生成第一把。</div>
+  </div>
+
+  <p class="askey-note">密钥等同于目标账户（root）的权限，不限制可执行的命令。作废或到期不会断开已经建立的会话。建议仅在需要时签发短有效期密钥，并在 agent 任务结束后立即作废。</p>
+</div>
+
+<script type="text/javascript">//<![CDATA[
+(function(){
+  var API = "<%=controller%>/admin/services/agentsshkey/api";
+  var TOKEN = "<%=token%>";
+  var rowsEl = document.getElementById("askey-rows");
+  var emptyEl = document.getElementById("askey-empty");
+  var countEl = document.getElementById("askey-count");
+  var current = [];
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, function(c) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c];
+    });
+  }
+
+  function fmt(ts) {
+    if (!ts) return "—";
+    var d = new Date(ts * 1000);
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  function api(action, fields) {
+    return new Promise(function(resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      var data = new URLSearchParams();
+      data.set("action", action);
+      data.set("token", TOKEN);
+      Object.keys(fields || {}).forEach(function(k) { data.set(k, fields[k]); });
+      xhr.onload = function() {
+        var res = null;
+        try { res = JSON.parse(xhr.responseText); } catch (e) {}
+        if (!res) return reject(new Error("HTTP " + xhr.status));
+        if (res.error) return reject(new Error(res.error));
+        resolve(res);
+      };
+      xhr.onerror = function() { reject(new Error("网络错误")); };
+      if (action === "list") {
+        xhr.open("GET", API + "?action=list", true);
+        xhr.send(null);
+      } else {
+        xhr.open("POST", API, true);
+        xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+        xhr.send(data.toString());
+      }
+    });
+  }
+
+  function modal(title, bodyNodes, footNodes) {
+    var back = document.createElement("div");
+    back.className = "askey-backdrop";
+    var box = document.createElement("div");
+    box.className = "askey-modal";
+    var h3 = document.createElement("h3");
+    h3.textContent = title;
+    var body = document.createElement("div");
+    body.className = "body";
+    (bodyNodes || []).forEach(function(n) { body.appendChild(n); });
+    var foot = document.createElement("div");
+    foot.className = "foot";
+    (footNodes || []).forEach(function(n) { foot.appendChild(n); });
+    box.appendChild(h3); box.appendChild(body); box.appendChild(foot);
+    back.appendChild(box);
+    back.addEventListener("click", function(e) { if (e.target === back) close(); });
+    document.body.appendChild(back);
+    function close() { if (back.parentNode) back.parentNode.removeChild(back); }
+    return { el: back, close: close, body: body };
+  }
+
+  function btn(text, cls, onclick) {
+    var b = document.createElement("button");
+    b.className = "cbi-button " + (cls || "");
+    b.textContent = text;
+    b.addEventListener("click", onclick);
+    return b;
+  }
+
+  function render(list) {
+    current = list || [];
+    rowsEl.innerHTML = "";
+    emptyEl.hidden = current.length > 0;
+    countEl.textContent = current.length ? ("共 " + current.length + " 把密钥") : "";
+    current.forEach(function(k) {
+      var tr = document.createElement("tr");
+      var actionHtml = k.status === "active"
+        ? "<button class=\"cbi-button cbi-button-negative\" data-revoke=\"" + esc(k.id) + "\">作废</button>"
+        : "";
+      tr.innerHTML =
+        "<td><div class=\"askey-name\">" + esc(k.label) + "</div><div class=\"askey-mono\" style=\"color:var(--secondary,#6b7280)\">" + esc(k.id.slice(0, 8)) + "</div></td>" +
+        "<td class=\"askey-mono\">" + esc((k.fingerprint || "—").replace("SHA256:", "")) + "</td>" +
+        "<td>" + fmt(k.created) + "</td>" +
+        "<td>" + fmt(k.expires) + "</td>" +
+        "<td><span class=\"askey-badge " + esc(k.status) + "\">" + esc(k.status) + "</span></td>" +
+        "<td style=\"text-align:right\">" + actionHtml + "</td>";
+      rowsEl.appendChild(tr);
+    });
+  }
+
+  function reload() {
+    return api("list").then(function(res) { render(res.keys); })
+      .catch(function(e) { countEl.textContent = "加载失败：" + e.message; });
+  }
+
+  rowsEl.addEventListener("click", function(e) {
+    var id = e.target && e.target.getAttribute && e.target.getAttribute("data-revoke");
+    if (!id) return;
+    confirmRevoke(id);
+  });
+
+  function confirmRevoke(id) {
+    var key = current.filter(function(k) { return k.id === id; })[0] || {};
+    var p = document.createElement("p");
+    p.textContent = "作废「" + (key.label || id) + "」？使用该密钥的新连接会立即被拒绝，已建立的会话不会被断开。此操作不可撤销。";
+    var m = modal("作废密钥", [p], [
+      btn("取消", "", function() { m.close(); }),
+      btn("确认作废", "cbi-button-negative", function() {
+        api("revoke", { id: id }).then(function() { m.close(); return reload(); })
+          .catch(function(err) { alert(err.message); });
+      })
+    ]);
+  }
+
+  function showPrivate(key) {
+    var head = document.createElement("p");
+    head.textContent = "私钥「" + key.label + "」已生成。请立即复制并妥善保存——关闭本窗口后将无法再次查看。";
+    var warn = document.createElement("div");
+    warn.className = "askey-alert";
+    warn.textContent = "这是唯一一次显示明文。请勿通过聊天记录、日志或截图长期保存它；若怀疑泄漏，请立即作废该密钥并重新签发。";
+    var ta = document.createElement("textarea");
+    ta.className = "askey-keybox";
+    ta.readOnly = true;
+    ta.value = key.private_key;
+    var msg = document.createElement("div");
+    msg.className = "askey-msg";
+    var m = modal("保存私钥", [head, warn, ta, msg], [
+      btn("复制", "", function() {
+        ta.select(); ta.setSelectionRange(0, ta.value.length);
+        var done = false;
+        try { done = document.execCommand("copy"); } catch (e) {}
+        if (!done && navigator.clipboard) {
+          navigator.clipboard.writeText(ta.value).then(function() { msg.textContent = "已复制到剪贴板"; });
+        } else {
+          msg.textContent = done ? "已复制到剪贴板" : "复制失败，请手动选择并复制";
+        }
+      }),
+      btn("下载 .pem", "", function() {
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([ta.value], { type: "application/x-pem-file" }));
+        a.download = "agentsshkey-" + key.id.slice(0, 8) + ".pem";
+        a.click();
+      }),
+      btn("我已保存", "cbi-button-action", function() { m.close(); })
+    ]);
+  }
+
+  function showCreate() {
+    var nameWrap = document.createElement("div");
+    nameWrap.className = "askey-field";
+    var nameLabel = document.createElement("label");
+    nameLabel.textContent = "用途名称";
+    var nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.maxLength = 64;
+    nameInput.placeholder = "例如 backup-agent";
+    nameWrap.appendChild(nameLabel); nameWrap.appendChild(nameInput);
+
+    var lifeWrap = document.createElement("div");
+    lifeWrap.className = "askey-field";
+    var lifeLabel = document.createElement("label");
+    lifeLabel.textContent = "有效期";
+    var lifeSel = document.createElement("select");
+    [["3600", "1 小时"], ["21600", "6 小时"], ["86400", "1 天"],
+     ["604800", "7 天"], ["2592000", "30 天"], ["7776000", "90 天"],
+     ["31536000", "365 天"]].forEach(function(o) {
+      var op = document.createElement("option");
+      op.value = o[0]; op.textContent = o[1];
+      lifeSel.appendChild(op);
+    });
+    lifeSel.value = "86400";
+    lifeWrap.appendChild(lifeLabel); lifeWrap.appendChild(lifeSel);
+
+    var msg = document.createElement("div");
+    msg.className = "askey-msg";
+
+    var m = modal("创建 SSH 密钥", [nameWrap, lifeWrap, msg], [
+      btn("取消", "", function() { m.close(); }),
+      btn("创建", "cbi-button-action", function() {
+        var label = nameInput.value.trim();
+        if (!label) { msg.textContent = "请填写用途名称"; return; }
+        api("create", { label: label, lifetime: lifeSel.value }).then(function(res) {
+          m.close();
+          showPrivate(res);
+          reload();
+        }).catch(function(err) { msg.textContent = err.message; });
+      })
+    ]);
+    nameInput.focus();
+  }
+
+  document.getElementById("askey-create").addEventListener("click", showCreate);
+  document.getElementById("askey-refresh").addEventListener("click", reload);
+  reload();
+})();
+//]]></script>
+
+<%+footer%>

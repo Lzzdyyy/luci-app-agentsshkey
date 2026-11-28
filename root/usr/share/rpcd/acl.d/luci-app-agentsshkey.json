@@ -1,0 +1,7 @@
+{
+  "luci-app-agentsshkey": {
+    "description": "Grant access to Agent SSH Keys",
+    "read": { "ubus": { "agentsshkey": [ "list" ] } },
+    "write": { "ubus": { "agentsshkey": [ "create", "revoke" ] } }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "admin/services/agentsshkey": {
+    "title": "Agent SSH Keys",
+    "order": 80,
+    "action": { "type": "view", "path": "agentsshkey/keys" },
+    "depends": { "acl": [ "luci-app-agentsshkey" ] }
+  }
+}
